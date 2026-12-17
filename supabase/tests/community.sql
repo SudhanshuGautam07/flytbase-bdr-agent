@@ -1,0 +1,24 @@
+-- Dedicated test database only. Transaction rolls back.
+begin;
+create temporary table test_community as select gen_random_uuid() own1,gen_random_uuid() own2,gen_random_uuid() mem1,gen_random_uuid() mem2,gen_random_uuid() biz1,gen_random_uuid() biz2,gen_random_uuid() rec1,gen_random_uuid() rec2,gen_random_uuid() msg1;
+grant select on test_community to authenticated;
+insert into auth.users(id,aud,role) select own1,'authenticated','authenticated' from test_community union all select own2,'authenticated','authenticated' from test_community union all select mem1,'authenticated','authenticated' from test_community union all select mem2,'authenticated','authenticated' from test_community;
+insert into public.businesses(id,name,category) select biz1,'Community A','library' from test_community union all select biz2,'Community B','gym' from test_community;
+insert into public.profiles(id,full_name,role,business_id) select own1,'Owner A','owner',biz1 from test_community union all select own2,'Owner B','owner',biz2 from test_community union all select mem1,'Member A','member',biz1 from test_community union all select mem2,'Member B','member',biz2 from test_community;
+insert into public.members(id,business_id,user_id,full_name) select rec1,biz1,mem1,'Member A' from test_community union all select rec2,biz2,mem2,'Member B' from test_community;
+insert into public.community_messages(id,business_id,author_id,body) select msg1,biz1,mem1,'Hello group A' from test_community;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',(select mem1::text from test_community),true);
+do $$ begin if (select count(*) from public.community_messages) <> 1 or (select count(*) from public.community_participants()) <> 2 then raise exception 'wrong visibility'; end if; begin insert into public.community_messages(business_id,body) select biz2,'wrong group' from test_community; raise exception 'cross tenant insert'; exception when insufficient_privilege then null; end; begin perform public.hide_community_message((select msg1 from test_community)); raise exception 'member moderated'; exception when insufficient_privilege then null; end; end $$;
+select set_config('request.jwt.claim.sub',(select own2::text from test_community),true);
+do $$ begin if (select count(*) from public.community_messages) <> 0 then raise exception 'cross tenant read'; end if; begin perform public.hide_community_message((select msg1 from test_community)); raise exception 'cross tenant moderation'; exception when insufficient_privilege then null; end; end $$;
+select set_config('request.jwt.claim.sub',(select own1::text from test_community),true);
+select public.hide_community_message(msg1) from test_community;
+do $$ begin if (select count(*) from public.community_messages where hidden_at is not null) <> 1 then raise exception 'owner cannot see hidden'; end if; end $$;
+select set_config('request.jwt.claim.sub',(select mem1::text from test_community),true);
+do $$ begin if (select count(*) from public.community_messages) <> 0 then raise exception 'hidden message visible'; end if; end $$;
+reset role;
+update public.members set status='inactive' where id=(select rec1 from test_community);
+set local role authenticated;
+do $$ begin if (select count(*) from public.community_participants()) <> 0 then raise exception 'inactive member access'; end if; end $$;
+rollback;

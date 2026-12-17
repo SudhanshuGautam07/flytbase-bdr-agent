@@ -142,3 +142,36 @@ export async function assignMember(form: FormData) {
   if(error) redirect('/owner?error=assignment');
   revalidatePath('/owner'); redirect('/owner?success=linked');
 }
+
+export async function startPrivateConversation(form:FormData) {
+  const {session}=await import('@/lib/auth'); const {uuid}=await import('@/lib/validation');
+  const {db,profile}=await session(); const path=profile.role==='super_admin'?'/admin/messages':profile.role==='owner'?'/owner/messages':'/member/messages';
+  const target=String(form.get('target')||'');
+  if(!uuid(target)) redirect(`${path}?error=validation`);
+  const {data,error}=await db.rpc('start_private_conversation',{target});
+  if(error||!data) redirect(`${path}?error=save`);
+  revalidatePath(path); redirect(`${path}?conversation=${data}`);
+}
+export async function sendPrivateMessage(form:FormData) {
+  const {session}=await import('@/lib/auth'); const {uuid,replyInput}=await import('@/lib/validation');
+  const {db,profile}=await session(); const path=profile.role==='super_admin'?'/admin/messages':profile.role==='owner'?'/owner/messages':'/member/messages';
+  const conversation_id=String(form.get('conversation_id')||''),body=replyInput(String(form.get('body')||''));
+  if(!uuid(conversation_id)||!body) redirect(`${path}?error=validation`);
+  const {error}=await db.from('private_messages').insert({conversation_id,body});
+  if(error) redirect(`${path}?error=save&conversation=${conversation_id}`);
+  revalidatePath(path); redirect(`${path}?success=message&conversation=${conversation_id}`);
+}
+export async function postCommunityMessage(form:FormData) {
+  const {session}=await import('@/lib/auth'); const {replyInput}=await import('@/lib/validation');
+  const {db,profile}=await session(); if(profile.role!=='owner'&&profile.role!=='member') redirect('/admin');
+  const path=profile.role==='owner'?'/owner/community':'/member/community',body=replyInput(String(form.get('body')||''));
+  if(!profile.business_id||!body) redirect(`${path}?error=validation`);
+  const {error}=await db.from('community_messages').insert({business_id:profile.business_id,body});
+  if(error) redirect(`${path}?error=save`); revalidatePath(path); redirect(`${path}?success=message`);
+}
+export async function hideCommunityMessage(form:FormData) {
+  const {uuid}=await import('@/lib/validation'); const {db}=await requireRole('owner'); const id=String(form.get('id')||'');
+  if(!uuid(id)) redirect('/owner/community?error=validation');
+  const {error}=await db.rpc('hide_community_message',{target:id});
+  if(error) redirect('/owner/community?error=save'); revalidatePath('/owner/community'); redirect('/owner/community?success=hidden');
+}
