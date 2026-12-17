@@ -1,0 +1,28 @@
+-- Run against a dedicated test database. All fixtures are rolled back.
+begin;
+create temporary table invite_test as select gen_random_uuid() admin_id,gen_random_uuid() owner_id,gen_random_uuid() other_id,gen_random_uuid() business_id,repeat('1',64) token,repeat('2',64) expired_token,repeat('3',64) inactive_token;
+grant select on invite_test to authenticated;
+insert into auth.users(id,aud,role) select admin_id,'authenticated','authenticated' from invite_test union all select owner_id,'authenticated','authenticated' from invite_test union all select other_id,'authenticated','authenticated' from invite_test;
+insert into public.profiles(id,full_name,role) select admin_id,'Fixture admin','super_admin' from invite_test;
+insert into public.businesses(id,name,category) select business_id,'Invite fixture','library' from invite_test;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',(select owner_id::text from invite_test),true);
+do $$begin begin perform public.create_owner_invitation((select business_id from invite_test),'Test',encode(extensions.digest((select token from invite_test),'sha256'),'hex')); raise exception 'unauthorized create'; exception when insufficient_privilege then null; end; begin perform 1 from public.owner_invitations; raise exception 'direct read allowed'; exception when insufficient_privilege then null; end; end$$;
+select set_config('request.jwt.claim.sub',(select admin_id::text from invite_test),true);
+select public.create_owner_invitation(business_id,'Test owner',encode(extensions.digest(token,'sha256'),'hex')) from invite_test;
+select public.create_owner_invitation(business_id,'Expired',encode(extensions.digest(expired_token,'sha256'),'hex')) from invite_test;
+select public.create_owner_invitation(business_id,'Inactive',encode(extensions.digest(inactive_token,'sha256'),'hex')) from invite_test;
+reset role;
+update public.owner_invitations set expires_at=now()-interval '1 second' where code_hash=encode(extensions.digest((select expired_token from invite_test),'sha256'),'hex');
+set local role authenticated;
+select set_config('request.jwt.claim.sub',(select owner_id::text from invite_test),true);
+do $$begin begin perform public.claim_owner_invitation((select expired_token from invite_test)); raise exception 'expired accepted'; exception when sqlstate 'P1010' then null; end; end$$;
+select public.claim_owner_invitation(token) from invite_test;
+do $$begin if not exists(select 1 from public.profiles p join invite_test t on p.id=t.owner_id and p.business_id=t.business_id and p.role='owner') then raise exception 'role missing'; end if; begin perform public.claim_owner_invitation((select inactive_token from invite_test)); raise exception 'reassignment allowed'; exception when sqlstate 'P1002' then null; end; end$$;
+select set_config('request.jwt.claim.sub',(select other_id::text from invite_test),true);
+do $$begin begin perform public.claim_owner_invitation((select token from invite_test)); raise exception 'reuse accepted'; exception when sqlstate 'P1010' then null; end; end$$;
+reset role;
+update public.businesses set status='inactive' where id=(select business_id from invite_test);
+set local role authenticated;
+do $$begin begin perform public.claim_owner_invitation((select inactive_token from invite_test)); raise exception 'inactive business accepted'; exception when sqlstate 'P1010' then null; end; end$$;
+rollback;

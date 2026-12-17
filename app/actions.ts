@@ -182,3 +182,33 @@ export async function hideCommunityMessage(form:FormData) {
   const {error}=await db.rpc('hide_community_message',{target:id});
   if(error) redirect('/owner/community?error=save'); revalidatePath('/owner/community'); redirect('/owner/community?success=hidden');
 }
+
+// The invitation is a private bearer link. The secret is sent in a fragment,
+// never in server URLs, and only its hash is retained in the database.
+export async function createOwnerInvite(_previous:{secret?:string;error?:string},form:FormData):Promise<{secret?:string;error?:string}> {
+  const {uuid}=await import('@/lib/validation');
+  const {randomBytes,createHash}=await import('node:crypto');
+  const {db}=await requireRole('super_admin');
+  const target_business=String(form.get('business_id')||''),target_name=String(form.get('name')||'').trim();
+  if(!uuid(target_business)||target_name.length<1||target_name.length>120) return {error:'Select an active business and enter the owner’s name.'};
+  const secret=randomBytes(32).toString('hex');
+  const secret_hash=createHash('sha256').update(secret).digest('hex');
+  const {error}=await db.rpc('create_owner_invitation',{target_business,target_name,secret_hash});
+  if(error) return {error:'Could not create invitation. Check that the business is active and try again.'};
+  return {secret};
+}
+export async function joinOwner(_previous:{error?:string},form:FormData):Promise<{error?:string}> {
+  if(!configured()) return {error:'Account setup is unavailable. Please contact your administrator.'};
+  const phone=normalizePhone(String(form.get('phone')||'')),password=String(form.get('password')||''),secret=String(form.get('secret')||'');
+  if(!phone||password.length<12||password.length>128||!/^[a-f0-9]{64}$/.test(secret)) return {error:'Check the complete invitation link, Indian mobile number and password (at least 12 characters).'};
+  const db=await supabase();
+  const {data:{user:existing}}=await db.auth.getUser();
+  if(existing) return {error:'Another account is signed in here. Open this invitation in a private browser window or sign out first.'};
+  const login=await db.auth.signInWithPassword({phone,password});
+  let hasSession=!login.error && !!login.data.session;
+  if(!hasSession) { const signup=await db.auth.signUp({phone,password}); hasSession=!signup.error && !!signup.data.session; }
+  if(!hasSession) return {error:'Could not sign in or create the account. If you registered before, use the same number and password. Otherwise choose a new number and password.'};
+  const claim=await db.rpc('claim_owner_invitation',{secret});
+  if(claim.error) {await db.auth.signOut({scope:'local'});return {error:claim.error.code==='P1002'?'This account already has a role. Sign in normally or contact your admin.':'Invitation could not be used. It may have expired, already been used, or the business may be inactive. Ask your admin for a new link.'};}
+  redirect('/owner');
+}

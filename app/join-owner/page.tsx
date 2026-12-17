@@ -1,0 +1,3 @@
+import Link from 'next/link';
+import { JoinOwnerForm } from '../join-owner-form';
+export default function JoinOwner() {return <main className="signup-page"><div className="signup-box panel"><div className="signup-content"><span className="eyebrow">PRIVATE OWNER INVITATION</span><h1>Join your business<span className="accent">.</span></h1><p className="muted">Use your own mobile number and password. If you already registered, use the same password. No SMS OTP is sent.</p><noscript><div className="alert">Please enable JavaScript and open this link in a full browser such as Chrome.</div></noscript><JoinOwnerForm/><p className="signup-link">Already joined? <Link href="/login">Sign in</Link></p></div></div></main>}
