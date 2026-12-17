@@ -9,10 +9,9 @@ export async function signIn(form: FormData) {
   if (!configured()) redirect('/login?notice=setup');
   const phone=normalizePhone(String(form.get('phone') || '')); const password=String(form.get('password') || '');
   if (!phone || !password) redirect('/login?notice=invalid');
-  const db=await supabase(); const {error}=await db.auth.signInWithPassword({phone,password});
-  if (error) redirect('/login?notice=invalid');
-  const {data:{user}}=await db.auth.getUser();
-  const {data}=await db.from('profiles').select('role').eq('id',user!.id).maybeSingle();
+  const db=await supabase(); const {data:authData,error}=await db.auth.signInWithPassword({phone,password});
+  if (error || !authData.user) redirect('/login?notice=invalid');
+  const {data}=await db.from('profiles').select('role').eq('id',authData.user.id).maybeSingle();
   if (!data || !(data.role in home)) { await db.auth.signOut(); redirect('/login?notice=profile'); }
   redirect(home[data.role as Role]);
 }
@@ -110,7 +109,11 @@ export async function signUp(form: FormData) {
   if (!configured()) redirect('/signup?notice=setup');
   const phone=normalizePhone(String(form.get('phone')||'')), password=String(form.get('password')||'');
   if (!phone || password.length<12 || password.length>128) redirect('/signup?notice=invalid');
-  const db=await supabase(); const {data,error}=await db.auth.signUp({phone,password});
+  const db=await supabase();
+  // Do not replace or sign out an existing admin/owner/member session.
+  const {data:{user:existingUser}}=await db.auth.getUser();
+  if(existingUser) redirect('/signup?notice=already-signed-in');
+  const {data,error}=await db.auth.signUp({phone,password});
   if(error || !data.session) redirect('/signup?notice=error');
   await db.auth.signOut(); redirect('/signup?notice=created');
 }

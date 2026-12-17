@@ -9,4 +9,4 @@ export async function middleware(request: NextRequest) {
   await client.auth.getUser();
   return response;
 }
-export const config = { matcher: ['/((?!_next/static|_next/image|favicon.ico).*)'] };
+export const config = { matcher: ['/admin/:path*','/owner/:path*','/member/:path*'] };
