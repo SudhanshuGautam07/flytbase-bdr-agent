@@ -135,7 +135,10 @@ export async function assignOwner(form: FormData) {
   const target_business=String(form.get('business_id')||''), target_phone=normalizePhone(String(form.get('phone')||'')), target_name=String(form.get('name')||'').trim();
   if(!uuid(target_business)||!target_phone||!target_name||target_name.length>120) redirect('/admin?error=validation');
   const {error}=await db.rpc('assign_owner_phone',{target_business,target_phone,target_name});
-  if(error) redirect('/admin?error=assignment');
+  if(error) {
+    const reason=error.code==='P1001'?'owner-not-found':error.code==='P1002'||error.code==='23505'?'owner-assigned':error.code==='P1003'?'business-inactive':'assignment';
+    redirect(`/admin?error=${reason}`);
+  }
   revalidatePath('/admin'); redirect('/admin?success=owner');
 }
 export async function assignMember(form: FormData) {
