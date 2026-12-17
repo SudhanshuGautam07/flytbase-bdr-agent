@@ -11,7 +11,8 @@ export async function signIn(form: FormData) {
   if (!phone || !password) redirect('/login?notice=invalid');
   const db=await supabase(); const {data:authData,error}=await db.auth.signInWithPassword({phone,password});
   if (error || !authData.user) redirect('/login?notice=invalid');
-  const {data}=await db.from('profiles').select('role').eq('id',authData.user.id).maybeSingle();
+  const {data,error:profileError}=await db.from('profiles').select('role').eq('id',authData.user.id).maybeSingle();
+  if (profileError) { await db.auth.signOut({scope:'local'}); redirect('/login?notice=service'); }
   if (!data || !(data.role in home)) { await db.auth.signOut(); redirect('/login?notice=profile'); }
   redirect(home[data.role as Role]);
 }
