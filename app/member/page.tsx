@@ -1,0 +1,4 @@
+export const dynamic = "force-dynamic";
+import { requireRole } from '@/lib/auth';
+import { Shell, Heading } from '../ui';
+export default async function Member(){const {db,profile}=await requireRole('member'); const {data:business,error}=await db.from('businesses').select('name,category').eq('id',profile.business_id).maybeSingle(); return <Shell role="member" name={profile.full_name}><Heading eyebrow="YOUR MEMBER SPACE" title={`Hello, ${profile.full_name.split(' ')[0] || 'there'}`} description="Your community, all in one place."/><div className="panel member-card"><span className="eyebrow">YOUR COMMUNITY</span><h2>{business?.name || 'Your business'}</h2><p>{error?'Your business details could not be loaded.':business?`You’re part of this ${business.category} community.`:'Your business is not available. Please contact your administrator.'}</p></div></Shell>}

@@ -1,0 +1,23 @@
+-- Run only on a dedicated test database. All fixtures roll back.
+begin;
+create temporary table test_ids as select gen_random_uuid() a,gen_random_uuid() b,gen_random_uuid() admin_id,gen_random_uuid() owner_a,gen_random_uuid() owner_b,gen_random_uuid() member_a,gen_random_uuid() unconfirmed_id,gen_random_uuid() record_a,gen_random_uuid() record_b;
+grant select on test_ids to authenticated;
+insert into auth.users (id,aud,role,email,encrypted_password,email_confirmed_at) select admin_id,'authenticated','authenticated',admin_id::text || '@example.invalid','',now() from test_ids union all select owner_a,'authenticated','authenticated',owner_a::text || '@example.invalid','',now() from test_ids union all select owner_b,'authenticated','authenticated',owner_b::text || '@example.invalid','',now() from test_ids union all select member_a,'authenticated','authenticated',member_a::text || '@example.invalid','',now() from test_ids union all select unconfirmed_id,'authenticated','authenticated',unconfirmed_id::text || '@example.invalid','',null from test_ids;
+insert into public.businesses(id,name,category) select a,'Test library','library' from test_ids union all select b,'Test gym','gym' from test_ids;
+insert into public.profiles(id,full_name,role,business_id) select admin_id,'Test admin','super_admin',null from test_ids;
+insert into public.members(id,business_id,full_name) select record_a,a,'Member A' from test_ids union all select record_b,b,'Member B' from test_ids;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',(select admin_id::text from test_ids),true);
+select public.assign_owner(a,owner_a::text || '@example.invalid','Owner A') from test_ids;
+select public.assign_owner(b,owner_b::text || '@example.invalid','Owner B') from test_ids;
+do $$ begin begin perform public.assign_owner((select a from test_ids),(select unconfirmed_id::text || '@example.invalid' from test_ids),'Unconfirmed'); raise exception 'unconfirmed user accepted'; exception when raise_exception then if sqlerrm='unconfirmed user accepted' then raise; end if; end; end $$;
+select set_config('request.jwt.claim.sub',(select owner_b::text from test_ids),true);
+do $$ begin begin perform public.assign_member((select record_a from test_ids),(select member_a::text || '@example.invalid' from test_ids)); raise exception 'cross tenant assignment accepted'; exception when insufficient_privilege then null; end; end $$;
+select set_config('request.jwt.claim.sub',(select owner_a::text from test_ids),true);
+select public.assign_member(record_a,member_a::text || '@example.invalid') from test_ids;
+do $$ begin if (select user_id from public.members where id=(select record_a from test_ids)) <> (select member_a from test_ids) then raise exception 'member not linked'; end if; if (select count(*) from public.provisioning_audit) <> 0 then raise exception 'audit visible to owner'; end if; end $$;
+select set_config('request.jwt.claim.sub',(select member_a::text from test_ids),true);
+do $$ begin if (select role from public.profiles where id=(select auth.uid())) <> 'member' then raise exception 'member role missing'; end if; end $$;
+select set_config('request.jwt.claim.sub',(select admin_id::text from test_ids),true);
+do $$ begin if (select count(*) from public.provisioning_audit) <> 3 then raise exception 'missing audit entries'; end if; end $$;
+rollback;

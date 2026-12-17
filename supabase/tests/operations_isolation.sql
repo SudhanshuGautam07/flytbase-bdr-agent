@@ -1,0 +1,20 @@
+-- Run only against an isolated test project. All fixtures roll back.
+begin;
+create temporary table test_ids as select gen_random_uuid() a, gen_random_uuid() b, gen_random_uuid() owner_a, gen_random_uuid() owner_b, gen_random_uuid() member_a, gen_random_uuid() member_b, gen_random_uuid() record_a, gen_random_uuid() record_b;
+grant select on test_ids to authenticated;
+insert into auth.users (id,aud,role,email,encrypted_password) select owner_a,'authenticated','authenticated',owner_a::text || '@example.invalid','' from test_ids union all select owner_b,'authenticated','authenticated',owner_b::text || '@example.invalid','' from test_ids union all select member_a,'authenticated','authenticated',member_a::text || '@example.invalid','' from test_ids union all select member_b,'authenticated','authenticated',member_b::text || '@example.invalid','' from test_ids;
+insert into public.businesses(id,name,category) select a,'Test library','library' from test_ids union all select b,'Test gym','gym' from test_ids;
+insert into public.profiles(id,full_name,role,business_id) select owner_a,'Owner A','owner',a from test_ids union all select owner_b,'Owner B','owner',b from test_ids union all select member_a,'Member A','member',a from test_ids union all select member_b,'Member B','member',b from test_ids;
+insert into public.members(id,business_id,user_id,full_name) select record_a,a,member_a,'Member A' from test_ids union all select record_b,b,member_b,'Member B' from test_ids;
+set local role authenticated;
+select set_config('request.jwt.claim.sub',(select owner_a::text from test_ids),true);
+insert into public.attendance_records(business_id,member_id,attendance_date) select a,record_a,current_date from test_ids;
+insert into public.member_payments(business_id,member_id,amount_paise,paid_on) select a,record_a,5000,current_date from test_ids;
+do $$ begin begin insert into public.attendance_records(business_id,member_id,attendance_date) select a,record_a,current_date from test_ids; raise exception 'duplicate attendance succeeded'; exception when unique_violation then null; end; end $$;
+select set_config('request.jwt.claim.sub',(select owner_b::text from test_ids),true);
+do $$ begin if (select count(*) from public.attendance_records) <> 0 or (select count(*) from public.member_payments) <> 0 then raise exception 'owner cross tenant access'; end if; end $$;
+select set_config('request.jwt.claim.sub',(select member_a::text from test_ids),true);
+do $$ begin if (select count(*) from public.attendance_records) <> 1 or (select count(*) from public.member_payments) <> 1 then raise exception 'member access failed'; end if; end $$;
+select set_config('request.jwt.claim.sub',(select member_b::text from test_ids),true);
+do $$ begin if (select count(*) from public.attendance_records) <> 0 or (select count(*) from public.member_payments) <> 0 then raise exception 'member cross tenant access'; end if; end $$;
+rollback;
